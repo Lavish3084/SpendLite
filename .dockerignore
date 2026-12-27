@@ -1,0 +1,7 @@
+out/
+data/
+.git/
+*.class
+run.bat
+README.md
+INTERVIEW_GUIDE.md
