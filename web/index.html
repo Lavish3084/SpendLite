@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpendLite — Personal Expense Tracker</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+            <path d="M2 10h20"></path>
+            <path d="M6 15h4"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">SpendLite</h1>
+          <p class="brand-subtitle">Personal Expense &amp; Budget Tracker</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="sr-only" for="monthFilter">Filter by month</label>
+        <select id="monthFilter" class="control-select" title="Filter by month">
+          <option value="all">All Months</option>
+        </select>
+
+        <label class="sr-only" for="currencySelect">Select currency</label>
+        <select id="currencySelect" class="control-select control-select-sm" title="Currency symbol">
+          <option value="INR">₹ INR</option>
+          <option value="USD">$ USD</option>
+          <option value="EUR">€ EUR</option>
+        </select>
+
+        <a href="/api/expenses/export" class="btn btn-secondary" download="expenses.csv" title="Download all expenses as CSV">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Export CSV</span>
+        </a>
+
+        <button id="openAddModalBtn" class="btn btn-primary" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Add Expense</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Summary KPI Cards -->
+    <section class="stats-grid" aria-label="Spending summary">
+      <div class="stat-card">
+        <div class="stat-label">Total Spent</div>
+        <div class="stat-value" id="statTotalSpent">₹0.00</div>
+        <div class="stat-meta" id="statCount">0 transactions</div>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-label-row">
+          <span class="stat-label">Monthly Budget</span>
+          <button id="editBudgetBtn" class="link-btn" type="button">Edit</button>
+        </div>
+        <div class="stat-value" id="statBudget">₹0.00</div>
+        <div class="stat-meta">Target spending limit</div>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-label">Remaining</div>
+        <div class="stat-value" id="statRemaining">₹0.00</div>
+        <div class="stat-meta" id="statRemainingMeta">Within budget</div>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-label">Top Category</div>
+        <div class="stat-value stat-value-text" id="statTopCategory">None</div>
+        <div class="stat-meta" id="statTopAmount">No expenses yet</div>
+      </div>
+    </section>
+
+    <!-- Budget Progress Bar -->
+    <section class="card progress-card" aria-label="Budget usage">
+      <div class="progress-header">
+        <div>
+          <span class="progress-title">Budget Usage</span>
+          <span class="progress-caption" id="progressCaption">0% of your monthly budget used</span>
+        </div>
+        <span class="progress-percent" id="progressPercent">0%</span>
+      </div>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack">
+        <div class="progress-fill" id="progressFill" style="width: 0%;"></div>
+      </div>
+    </section>
+
+    <!-- Main Content: Expenses Table + Category Breakdown -->
+    <main class="content-grid">
+      <!-- Left: Expense List -->
+      <section class="card expenses-card">
+        <div class="card-header">
+          <h2 class="card-title">Expenses</h2>
+          <div class="toolbar">
+            <div class="search-box">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input id="searchInput" type="search" placeholder="Search title, note, category..." autocomplete="off" />
+            </div>
+            <label class="sr-only" for="sortSelect">Sort expenses</label>
+            <select id="sortSelect" class="control-select control-select-sm" title="Sort expenses">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="highest">Highest amount</option>
+              <option value="lowest">Lowest amount</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Category Filter Chips -->
+        <div class="chip-row" id="categoryChips" role="tablist" aria-label="Filter by category">
+          <button class="chip active" data-category="All" type="button">All</button>
+          <button class="chip" data-category="Food" type="button">Food</button>
+          <button class="chip" data-category="Transport" type="button">Transport</button>
+          <button class="chip" data-category="Shopping" type="button">Shopping</button>
+          <button class="chip" data-category="Bills" type="button">Bills</button>
+          <button class="chip" data-category="Entertainment" type="button">Entertainment</button>
+          <button class="chip" data-category="Education" type="button">Education</button>
+          <button class="chip" data-category="Health" type="button">Health</button>
+          <button class="chip" data-category="Other" type="button">Other</button>
+        </div>
+
+        <!-- Expense Rows -->
+        <div class="table-wrap">
+          <table class="expense-table">
+            <thead>
+              <tr>
+                <th>Title &amp; Note</th>
+                <th>Category</th>
+                <th>Date</th>
+                <th class="text-right">Amount</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="expenseTableBody">
+              <!-- Filled dynamically by app.js -->
+            </tbody>
+          </table>
+        </div>
+
+        <div id="emptyState" class="empty-state hidden">
+          <p class="empty-title">No matching expenses</p>
+          <p class="empty-subtitle">Try clearing your filters or add a new expense to get started.</p>
+        </div>
+      </section>
+
+      <!-- Right: Category Breakdown -->
+      <aside class="side-column">
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">Spending by Category</h2>
+          </div>
+          <div id="breakdownList" class="breakdown-list">
+            <!-- Filled dynamically by app.js -->
+          </div>
+          <div id="breakdownEmpty" class="empty-state hidden">
+            <p class="empty-subtitle">Add an expense to see your breakdown chart.</p>
+          </div>
+        </section>
+
+        <section class="card info-card">
+          <h3 class="info-title">How this app works</h3>
+          <p class="info-text">
+            Every action calls a pure <strong>Java 17 REST API</strong> running on your computer. Data is saved straight to
+            <code>data/expenses.csv</code>, so your entries stay safe even after restarting the server.
+          </p>
+          <div class="tech-tags">
+            <span class="tech-tag">Java 17</span>
+            <span class="tech-tag">REST API</span>
+            <span class="tech-tag">CSV Storage</span>
+            <span class="tech-tag">HTML/CSS/JS</span>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Add / Edit Expense Modal -->
+  <div id="expenseModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modalTitle">Add Expense</h2>
+        <button id="closeExpenseModal" class="icon-btn" type="button" aria-label="Close modal">&times;</button>
+      </div>
+      <form id="expenseForm" novalidate>
+        <input type="hidden" id="expenseId" />
+
+        <div class="form-group">
+          <label for="titleInput">Title *</label>
+          <input id="titleInput" type="text" maxlength="80" placeholder="e.g., Grocery shopping" required />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="amountInput">Amount *</label>
+            <input id="amountInput" type="number" step="0.01" min="0.01" placeholder="e.g., 450.00" required />
+          </div>
+          <div class="form-group">
+            <label for="dateInput">Date *</label>
+            <input id="dateInput" type="date" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="categoryInput">Category *</label>
+          <select id="categoryInput" required>
+            <option value="Food">Food</option>
+            <option value="Transport">Transport</option>
+            <option value="Shopping">Shopping</option>
+            <option value="Bills">Bills</option>
+            <option value="Entertainment">Entertainment</option>
+            <option value="Education">Education</option>
+            <option value="Health">Health</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="noteInput">Note (optional)</label>
+          <textarea id="noteInput" rows="2" maxlength="160" placeholder="Short description or reminder..."></textarea>
+        </div>
+
+        <p id="formError" class="form-error hidden" role="alert"></p>
+
+        <div class="modal-footer">
+          <button id="cancelExpenseModal" class="btn btn-secondary" type="button">Cancel</button>
+          <button id="saveExpenseBtn" class="btn btn-primary" type="submit">Save Expense</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Budget Modal -->
+  <div id="budgetModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="budgetModalTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2 id="budgetModalTitle">Update Monthly Budget</h2>
+        <button id="closeBudgetModal" class="icon-btn" type="button" aria-label="Close modal">&times;</button>
+      </div>
+      <form id="budgetForm" novalidate>
+        <div class="form-group">
+          <label for="budgetInput">Monthly limit</label>
+          <input id="budgetInput" type="number" step="0.01" min="1" required />
+        </div>
+        <p id="budgetError" class="form-error hidden" role="alert"></p>
+        <div class="modal-footer">
+          <button id="cancelBudgetModal" class="btn btn-secondary" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">Save Budget</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="deleteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2 id="deleteModalTitle">Delete Expense?</h2>
+        <button id="closeDeleteModal" class="icon-btn" type="button" aria-label="Close modal">&times;</button>
+      </div>
+      <p class="confirm-text" id="deleteConfirmText">This entry will be permanently removed from your CSV file.</p>
+      <div class="modal-footer">
+        <button id="cancelDeleteBtn" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="confirmDeleteBtn" class="btn btn-danger" type="button">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
