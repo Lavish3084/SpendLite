@@ -31,6 +31,7 @@ const state = {
   expenses: [],
   totalCount: 0,
   currentBudget: 0,
+  welcomeChecked: false,
   deleteTargetId: null,
   pendingAction: null,
 };
@@ -103,6 +104,13 @@ const el = {
   closeActionModal: document.getElementById("closeActionModal"),
   cancelActionBtn: document.getElementById("cancelActionBtn"),
   confirmActionBtn: document.getElementById("confirmActionBtn"),
+
+  welcomeBudgetModal: document.getElementById("welcomeBudgetModal"),
+  welcomeBudgetForm: document.getElementById("welcomeBudgetForm"),
+  welcomeCurrencySelect: document.getElementById("welcomeCurrencySelect"),
+  welcomeBudgetInput: document.getElementById("welcomeBudgetInput"),
+  welcomeBudgetError: document.getElementById("welcomeBudgetError"),
+  skipWelcomeBudgetBtn: document.getElementById("skipWelcomeBudgetBtn"),
 
   toast: document.getElementById("toast"),
 };
@@ -193,6 +201,14 @@ async function refreshAll() {
     renderSummary(summary);
     renderExpenses();
     renderBreakdown(summary.categories);
+
+    // Ask new visitors to set their monthly budget on first visit
+    if (!state.welcomeChecked) {
+      state.welcomeChecked = true;
+      if (summary.budgetConfigured === false && state.totalCount === 0) {
+        openWelcomeBudgetModal(summary.budget);
+      }
+    }
   } catch (err) {
     showToast(err.message || "Could not load data from Java server", true);
   }
@@ -414,6 +430,31 @@ function closeActionModal() {
   el.actionModal.classList.add("hidden");
 }
 
+function openWelcomeBudgetModal(defaultBudget) {
+  el.welcomeCurrencySelect.value = state.currency;
+  el.welcomeBudgetInput.value = Number(defaultBudget || 15000).toFixed(0);
+  el.welcomeBudgetError.classList.add("hidden");
+  el.welcomeBudgetModal.classList.remove("hidden");
+  setTimeout(() => {
+    el.welcomeBudgetInput.focus();
+    el.welcomeBudgetInput.select();
+  }, 40);
+}
+
+function closeWelcomeBudgetModal() {
+  el.welcomeBudgetModal.classList.add("hidden");
+}
+
+async function saveWelcomeBudget(amount) {
+  await apiFetch("/api/budget", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ budget: amount }),
+  });
+  closeWelcomeBudgetModal();
+  await refreshAll();
+}
+
 async function triggerLoadDummyData() {
   try {
     await apiFetch("/api/expenses/demo", { method: "POST" });
@@ -462,6 +503,39 @@ el.cancelDeleteBtn.addEventListener("click", closeDeleteModal);
 
 el.closeActionModal.addEventListener("click", closeActionModal);
 el.cancelActionBtn.addEventListener("click", closeActionModal);
+
+el.welcomeCurrencySelect.addEventListener("change", (e) => {
+  state.currency = e.target.value;
+  el.currencySelect.value = state.currency;
+  localStorage.setItem("spendlite_currency", state.currency);
+});
+
+el.welcomeBudgetForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  el.welcomeBudgetError.classList.add("hidden");
+  const budget = Number(el.welcomeBudgetInput.value);
+  if (!Number.isFinite(budget) || budget <= 0) {
+    el.welcomeBudgetError.textContent = "Please enter a monthly budget greater than 0.";
+    el.welcomeBudgetError.classList.remove("hidden");
+    return;
+  }
+  try {
+    await saveWelcomeBudget(budget);
+    showToast("Monthly budget saved — you're all set!");
+  } catch (err) {
+    el.welcomeBudgetError.textContent = err.message;
+    el.welcomeBudgetError.classList.remove("hidden");
+  }
+});
+
+el.skipWelcomeBudgetBtn.addEventListener("click", async () => {
+  try {
+    await saveWelcomeBudget(Number(state.currentBudget || 15000));
+    showToast("Using default monthly budget (you can edit it anytime)");
+  } catch (err) {
+    closeWelcomeBudgetModal();
+  }
+});
 el.confirmActionBtn.addEventListener("click", async () => {
   const fn = state.pendingAction;
   closeActionModal();

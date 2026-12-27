@@ -314,6 +314,47 @@
     </div>
   </div>
 
+  <!-- First-Time Welcome: Set Monthly Budget Modal -->
+  <div id="welcomeBudgetModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="welcomeModalTitle">
+    <div class="modal modal-sm">
+      <div class="welcome-header">
+        <div class="brand-logo welcome-logo" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+            <path d="M2 10h20"></path>
+            <path d="M6 15h4"></path>
+          </svg>
+        </div>
+        <div>
+          <h2 id="welcomeModalTitle" class="welcome-title">Welcome to SpendLite</h2>
+          <p class="welcome-subtitle">Set your monthly budget to get started with your own blank workspace.</p>
+        </div>
+      </div>
+
+      <form id="welcomeBudgetForm" novalidate>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="welcomeCurrencySelect">Currency</label>
+            <select id="welcomeCurrencySelect">
+              <option value="INR">₹ INR</option>
+              <option value="USD">$ USD</option>
+              <option value="EUR">€ EUR</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="welcomeBudgetInput">Monthly Budget *</label>
+            <input id="welcomeBudgetInput" type="number" step="0.01" min="1" placeholder="e.g., 15000" required />
+          </div>
+        </div>
+        <p id="welcomeBudgetError" class="form-error hidden" role="alert"></p>
+        <div class="modal-footer">
+          <button id="skipWelcomeBudgetBtn" class="btn btn-secondary" type="button">Skip for now</button>
+          <button class="btn btn-primary" type="submit">Start Tracking</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 

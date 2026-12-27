@@ -146,6 +146,11 @@ public class ExpenseStorage {
         return sb.toString();
     }
 
+    /** Returns true if this workspace has already saved/chosen a monthly budget. */
+    public boolean hasSavedBudget(String workspaceId) {
+        return Files.exists(getBudgetFile(workspaceId));
+    }
+
     /** Loads the monthly budget for a workspace (defaults to 15000.00). */
     public double loadBudget(String workspaceId) {
         Path budgetFile = getBudgetFile(workspaceId);

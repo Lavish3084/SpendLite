@@ -267,9 +267,12 @@ public class ExpenseService {
         }
         monthsJson.append("]");
 
+        boolean budgetConfigured = storage.hasSavedBudget(ws.id);
+
         return "{"
                 + "\"totalSpent\":" + SimpleJson.formatNumber(totalSpent) + ","
                 + "\"budget\":" + SimpleJson.formatNumber(ws.monthlyBudget) + ","
+                + "\"budgetConfigured\":" + budgetConfigured + ","
                 + "\"remaining\":" + SimpleJson.formatNumber(remaining) + ","
                 + "\"count\":" + scoped.size() + ","
                 + "\"totalCount\":" + ws.expenses.size() + ","

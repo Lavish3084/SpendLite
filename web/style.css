@@ -652,6 +652,29 @@ textarea:focus {
   max-width: 380px;
 }
 
+.welcome-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.welcome-logo {
+  flex-shrink: 0;
+}
+
+.welcome-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.welcome-subtitle {
+  margin: 3px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
 .modal-header {
   display: flex;
   align-items: center;
