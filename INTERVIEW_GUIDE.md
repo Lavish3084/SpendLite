@@ -102,7 +102,10 @@ Supporting classes:
 > 1. Money is stored as `double` (rounded to 2 decimals). For a banking app, `BigDecimal` should be used to avoid binary floating-point rounding issues.
 > 2. CSV file storage works great for a single user, but for multiple concurrent users I should replace it with a real SQL database like SQLite or PostgreSQL."
 
-### Q12. How would you improve this project next?
+### Q12. How does each visitor get their own blank page without login?
+> "When a browser visits SpendLite for the first time, `app.js` generates a random workspace ID and stores it in `localStorage`. Every API request sends that ID in the `X-Workspace-Id` header (or `?workspace=` for CSV downloads). On the Java backend, `ExpenseStorage.sanitizeWorkspaceId()` strips any unsafe characters, and each workspace gets its own folder (`data/workspaces/<id>/expenses.csv`). So every visitor starts with a private blank page — and can click **Load Dummy Data** to preview with sample entries without affecting anyone else."
+
+### Q13. How would you improve this project next?
 > - Replace `ExpenseStorage` with **JDBC + SQLite/PostgreSQL**
 > - Add **user login/authentication**
 > - Use **`BigDecimal`** for money calculations

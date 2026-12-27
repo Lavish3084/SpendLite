@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import model.Expense;
 import service.ExpenseService;
+import storage.ExpenseStorage;
 import util.SimpleJson;
 
 import java.io.IOException;
@@ -22,8 +23,8 @@ import java.util.Map;
 /**
  * Built-in Java HTTP server that exposes our REST API and serves the web frontend.
  *
- * Interview note: Uses com.sun.net.httpserver.HttpServer (built into Java 17!),
- * so no Tomcat, Spring Boot, or Maven setup is needed.
+ * Each visitor sends a unique workspace ID (via X-Workspace-Id header or ?workspace= query param),
+ * so every user gets their own blank, isolated expense tracker.
  */
 public class ExpenseServer {
     private final int port;
@@ -52,19 +53,21 @@ public class ExpenseServer {
         server.start();
     }
 
-    /** Handles /api/expenses, /api/expenses/export, and /api/expenses/{id}. */
+    /** Handles /api/expenses, /api/expenses/demo, /api/expenses/export, and /api/expenses/{id}. */
     private void handleExpenses(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
+        Map<String, String> params = parseQueryParams(exchange.getRequestURI().getRawQuery());
+        String workspaceId = resolveWorkspaceId(exchange, params);
 
         try {
-            // GET /api/expenses/export -> download CSV file
+            // GET /api/expenses/export -> download this user's CSV file
             if ("/api/expenses/export".equals(path)) {
                 if (!"GET".equalsIgnoreCase(method)) {
                     sendJson(exchange, 405, SimpleJson.error("Method not allowed"));
                     return;
                 }
-                String csv = service.exportCsv();
+                String csv = service.exportCsv(workspaceId);
                 byte[] bytes = csv.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "text/csv; charset=UTF-8");
                 exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"expenses.csv\"");
@@ -75,11 +78,22 @@ public class ExpenseServer {
                 return;
             }
 
+            // POST /api/expenses/demo -> load sample dummy expenses into this user's workspace
+            if ("/api/expenses/demo".equals(path)) {
+                if (!"POST".equalsIgnoreCase(method)) {
+                    sendJson(exchange, 405, SimpleJson.error("Method not allowed"));
+                    return;
+                }
+                List<Expense> seeded = service.loadDemoData(workspaceId);
+                sendJson(exchange, 200, SimpleJson.toJsonArray(seeded));
+                return;
+            }
+
             // Collection route: /api/expenses
             if ("/api/expenses".equals(path) || "/api/expenses/".equals(path)) {
                 if ("GET".equalsIgnoreCase(method)) {
-                    Map<String, String> params = parseQueryParams(exchange.getRequestURI().getRawQuery());
                     List<Expense> list = service.getExpenses(
+                            workspaceId,
                             params.get("category"),
                             params.get("search"),
                             params.get("month")
@@ -90,6 +104,7 @@ public class ExpenseServer {
                 if ("POST".equalsIgnoreCase(method)) {
                     Map<String, String> body = SimpleJson.parseObject(readRequestBody(exchange));
                     Expense created = service.addExpense(
+                            workspaceId,
                             body.get("title"),
                             parseDoubleField(body.get("amount"), "Amount"),
                             body.get("category"),
@@ -97,6 +112,11 @@ public class ExpenseServer {
                             body.get("note")
                     );
                     sendJson(exchange, 201, SimpleJson.toJson(created));
+                    return;
+                }
+                if ("DELETE".equalsIgnoreCase(method)) {
+                    service.clearAllExpenses(workspaceId);
+                    sendJson(exchange, 200, SimpleJson.message("All expenses cleared"));
                     return;
                 }
                 sendJson(exchange, 405, SimpleJson.error("Method not allowed"));
@@ -108,7 +128,7 @@ public class ExpenseServer {
             int id = parseId(idPart);
 
             if ("GET".equalsIgnoreCase(method)) {
-                Expense found = service.getExpenseById(id);
+                Expense found = service.getExpenseById(workspaceId, id);
                 if (found == null) {
                     sendJson(exchange, 404, SimpleJson.error("Expense not found"));
                     return;
@@ -120,6 +140,7 @@ public class ExpenseServer {
             if ("PUT".equalsIgnoreCase(method)) {
                 Map<String, String> body = SimpleJson.parseObject(readRequestBody(exchange));
                 Expense updated = service.updateExpense(
+                        workspaceId,
                         id,
                         body.get("title"),
                         parseDoubleField(body.get("amount"), "Amount"),
@@ -136,7 +157,7 @@ public class ExpenseServer {
             }
 
             if ("DELETE".equalsIgnoreCase(method)) {
-                boolean deleted = service.deleteExpense(id);
+                boolean deleted = service.deleteExpense(workspaceId, id);
                 if (!deleted) {
                     sendJson(exchange, 404, SimpleJson.error("Expense not found"));
                     return;
@@ -161,21 +182,24 @@ public class ExpenseServer {
             return;
         }
         Map<String, String> params = parseQueryParams(exchange.getRequestURI().getRawQuery());
-        sendJson(exchange, 200, service.buildSummaryJson(params.get("month")));
+        String workspaceId = resolveWorkspaceId(exchange, params);
+        sendJson(exchange, 200, service.buildSummaryJson(workspaceId, params.get("month")));
     }
 
     /** Handles GET and PUT /api/budget. */
     private void handleBudget(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
+        Map<String, String> params = parseQueryParams(exchange.getRequestURI().getRawQuery());
+        String workspaceId = resolveWorkspaceId(exchange, params);
         try {
             if ("GET".equalsIgnoreCase(method)) {
-                double budget = service.getMonthlyBudget();
+                double budget = service.getMonthlyBudget(workspaceId);
                 sendJson(exchange, 200, "{\"budget\":" + SimpleJson.formatNumber(budget) + "}");
                 return;
             }
             if ("PUT".equalsIgnoreCase(method)) {
                 Map<String, String> body = SimpleJson.parseObject(readRequestBody(exchange));
-                double updated = service.setMonthlyBudget(parseDoubleField(body.get("budget"), "Budget"));
+                double updated = service.setMonthlyBudget(workspaceId, parseDoubleField(body.get("budget"), "Budget"));
                 sendJson(exchange, 200, "{\"budget\":" + SimpleJson.formatNumber(updated) + "}");
                 return;
             }
@@ -183,6 +207,19 @@ public class ExpenseServer {
         } catch (IllegalArgumentException e) {
             sendJson(exchange, 400, SimpleJson.error(e.getMessage()));
         }
+    }
+
+    /** Reads workspace ID from the X-Workspace-Id header, or ?workspace= query param. */
+    private String resolveWorkspaceId(HttpExchange exchange, Map<String, String> params) {
+        String header = exchange.getRequestHeaders().getFirst("X-Workspace-Id");
+        if (header != null && !header.trim().isEmpty()) {
+            return ExpenseStorage.sanitizeWorkspaceId(header);
+        }
+        String queryVal = params.get("workspace");
+        if (queryVal != null && !queryVal.trim().isEmpty()) {
+            return ExpenseStorage.sanitizeWorkspaceId(queryVal);
+        }
+        return "default";
     }
 
     /** Serves index.html, style.css, and app.js from the web/ folder. */

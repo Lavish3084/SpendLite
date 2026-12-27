@@ -9,6 +9,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,9 +20,9 @@ import java.util.TreeSet;
 /**
  * ExpenseService holds the core business logic of the application.
  *
- * Interview note: Separating business logic from the HTTP server keeps
- * code clean, testable, and easy to change (Single Responsibility Principle).
- * Methods are synchronized so concurrent requests cannot corrupt the list.
+ * Each visitor has their own isolated workspace stored in a HashMap
+ * (key = sanitized workspaceId, value = that user's expenses & budget).
+ * Methods are synchronized so concurrent requests stay thread-safe.
  */
 public class ExpenseService {
     public static final Set<String> VALID_CATEGORIES = new HashSet<>(Arrays.asList(
@@ -29,35 +30,59 @@ public class ExpenseService {
     ));
 
     private final ExpenseStorage storage;
-    private final List<Expense> expenses;
-    private double monthlyBudget;
-    private int nextId;
+    private final Map<String, WorkspaceState> workspaces = new HashMap<>();
 
     public ExpenseService(ExpenseStorage storage) {
         this.storage = storage;
-        this.expenses = new ArrayList<>(storage.loadExpenses());
-        this.monthlyBudget = storage.loadBudget();
-        this.nextId = calculateNextId();
     }
 
-    private int calculateNextId() {
-        int max = 0;
-        for (Expense e : expenses) {
-            if (e.getId() > max) {
-                max = e.getId();
-            }
+    /** Holds in-memory data for one user's private workspace. */
+    private static class WorkspaceState {
+        final String id;
+        List<Expense> expenses;
+        double monthlyBudget;
+        int nextId;
+
+        WorkspaceState(String id, List<Expense> expenses, double monthlyBudget) {
+            this.id = id;
+            this.expenses = expenses;
+            this.monthlyBudget = monthlyBudget;
+            this.nextId = calculateNextId(expenses);
         }
-        return max + 1;
+
+        private static int calculateNextId(List<Expense> list) {
+            int max = 0;
+            for (Expense e : list) {
+                if (e.getId() > max) {
+                    max = e.getId();
+                }
+            }
+            return max + 1;
+        }
+    }
+
+    /** Loads a workspace from disk the first time it is accessed, or returns the cached copy. */
+    private WorkspaceState getOrLoadWorkspace(String rawWorkspaceId) {
+        String id = ExpenseStorage.sanitizeWorkspaceId(rawWorkspaceId);
+        WorkspaceState ws = workspaces.get(id);
+        if (ws == null) {
+            List<Expense> loaded = new ArrayList<>(storage.loadExpenses(id));
+            double budget = storage.loadBudget(id);
+            ws = new WorkspaceState(id, loaded, budget);
+            workspaces.put(id, ws);
+        }
+        return ws;
     }
 
     /** Returns expenses filtered by optional category, search text, and month (YYYY-MM). */
-    public synchronized List<Expense> getExpenses(String category, String search, String month) {
+    public synchronized List<Expense> getExpenses(String workspaceId, String category, String search, String month) {
+        WorkspaceState ws = getOrLoadWorkspace(workspaceId);
         List<Expense> filtered = new ArrayList<>();
         String normalizedCategory = category == null ? "" : category.trim();
         String normalizedSearch = search == null ? "" : search.trim().toLowerCase();
         String normalizedMonth = month == null ? "" : month.trim();
 
-        for (Expense e : expenses) {
+        for (Expense e : ws.expenses) {
             if (!normalizedCategory.isEmpty() && !"All".equalsIgnoreCase(normalizedCategory)) {
                 if (!e.getCategory().equalsIgnoreCase(normalizedCategory)) {
                     continue;
@@ -86,9 +111,10 @@ public class ExpenseService {
         return filtered;
     }
 
-    /** Finds a single expense by ID, or returns null if not found. */
-    public synchronized Expense getExpenseById(int id) {
-        for (Expense e : expenses) {
+    /** Finds a single expense by ID inside the given workspace, or returns null if not found. */
+    public synchronized Expense getExpenseById(String workspaceId, int id) {
+        WorkspaceState ws = getOrLoadWorkspace(workspaceId);
+        for (Expense e : ws.expenses) {
             if (e.getId() == id) {
                 return e;
             }
@@ -96,25 +122,27 @@ public class ExpenseService {
         return null;
     }
 
-    /** Validates and adds a new expense, then persists it to CSV. */
-    public synchronized Expense addExpense(String title, double amount, String category, String date, String note) {
+    /** Validates and adds a new expense to the user's workspace, then persists it to CSV. */
+    public synchronized Expense addExpense(String workspaceId, String title, double amount, String category, String date, String note) {
         validate(title, amount, category, date);
+        WorkspaceState ws = getOrLoadWorkspace(workspaceId);
         Expense expense = new Expense(
-                nextId++,
+                ws.nextId++,
                 title.trim(),
                 roundTwoDecimals(amount),
                 normalizeCategory(category),
                 date.trim(),
                 note == null ? "" : note.trim()
         );
-        expenses.add(expense);
-        storage.saveExpenses(expenses);
+        ws.expenses.add(expense);
+        storage.saveExpenses(ws.id, ws.expenses);
         return expense;
     }
 
     /** Validates and updates an existing expense by ID. Returns null if ID does not exist. */
-    public synchronized Expense updateExpense(int id, String title, double amount, String category, String date, String note) {
-        Expense existing = getExpenseById(id);
+    public synchronized Expense updateExpense(String workspaceId, int id, String title, double amount, String category, String date, String note) {
+        WorkspaceState ws = getOrLoadWorkspace(workspaceId);
+        Expense existing = findInList(ws.expenses, id);
         if (existing == null) {
             return null;
         }
@@ -124,48 +152,70 @@ public class ExpenseService {
         existing.setCategory(normalizeCategory(category));
         existing.setDate(date.trim());
         existing.setNote(note == null ? "" : note.trim());
-        storage.saveExpenses(expenses);
+        storage.saveExpenses(ws.id, ws.expenses);
         return existing;
     }
 
-    /** Deletes an expense by ID. Returns true if deleted, false if not found. */
-    public synchronized boolean deleteExpense(int id) {
-        for (int i = 0; i < expenses.size(); i++) {
-            if (expenses.get(i).getId() == id) {
-                expenses.remove(i);
-                storage.saveExpenses(expenses);
+    /** Deletes an expense by ID from the user's workspace. Returns true if deleted. */
+    public synchronized boolean deleteExpense(String workspaceId, int id) {
+        WorkspaceState ws = getOrLoadWorkspace(workspaceId);
+        for (int i = 0; i < ws.expenses.size(); i++) {
+            if (ws.expenses.get(i).getId() == id) {
+                ws.expenses.remove(i);
+                storage.saveExpenses(ws.id, ws.expenses);
                 return true;
             }
         }
         return false;
     }
 
-    public synchronized double getMonthlyBudget() {
-        return monthlyBudget;
+    /** Loads the 8 realistic dummy expenses into the user's workspace (only affects their page). */
+    public synchronized List<Expense> loadDemoData(String workspaceId) {
+        WorkspaceState ws = getOrLoadWorkspace(workspaceId);
+        ws.expenses = new ArrayList<>(storage.createSampleExpenses());
+        ws.nextId = WorkspaceState.calculateNextId(ws.expenses);
+        ws.monthlyBudget = ExpenseStorage.DEFAULT_BUDGET;
+        storage.saveExpenses(ws.id, ws.expenses);
+        storage.saveBudget(ws.id, ws.monthlyBudget);
+        return getExpenses(ws.id, null, null, null);
     }
 
-    public synchronized double setMonthlyBudget(double budget) {
+    /** Clears all expenses in the user's workspace back to a blank page. */
+    public synchronized void clearAllExpenses(String workspaceId) {
+        WorkspaceState ws = getOrLoadWorkspace(workspaceId);
+        ws.expenses.clear();
+        ws.nextId = 1;
+        storage.saveExpenses(ws.id, ws.expenses);
+    }
+
+    public synchronized double getMonthlyBudget(String workspaceId) {
+        return getOrLoadWorkspace(workspaceId).monthlyBudget;
+    }
+
+    public synchronized double setMonthlyBudget(String workspaceId, double budget) {
         if (Double.isNaN(budget) || Double.isInfinite(budget) || budget <= 0) {
             throw new IllegalArgumentException("Budget must be a positive number");
         }
         if (budget > 100_000_000) {
             throw new IllegalArgumentException("Budget value is too large");
         }
-        this.monthlyBudget = roundTwoDecimals(budget);
-        storage.saveBudget(this.monthlyBudget);
-        return this.monthlyBudget;
+        WorkspaceState ws = getOrLoadWorkspace(workspaceId);
+        ws.monthlyBudget = roundTwoDecimals(budget);
+        storage.saveBudget(ws.id, ws.monthlyBudget);
+        return ws.monthlyBudget;
     }
 
-    public synchronized String exportCsv() {
-        return storage.getCsvContent(getExpenses(null, null, null));
+    public synchronized String exportCsv(String workspaceId) {
+        return storage.getCsvContent(getExpenses(workspaceId, null, null, null));
     }
 
     /**
      * Builds summary stats JSON for the dashboard (optionally filtered by YYYY-MM month).
      * Includes total spent, remaining budget, count, top category, category breakdown, and available months.
      */
-    public synchronized String buildSummaryJson(String month) {
-        List<Expense> scoped = getExpenses(null, null, month);
+    public synchronized String buildSummaryJson(String workspaceId, String month) {
+        WorkspaceState ws = getOrLoadWorkspace(workspaceId);
+        List<Expense> scoped = getExpenses(ws.id, null, null, month);
         double totalSpent = 0.0;
         Map<String, Double> categoryTotals = new LinkedHashMap<>();
 
@@ -182,11 +232,11 @@ public class ExpenseService {
 
         String topCategory = sortedCats.isEmpty() ? "None" : sortedCats.get(0).getKey();
         double topCategoryAmount = sortedCats.isEmpty() ? 0.0 : sortedCats.get(0).getValue();
-        double remaining = roundTwoDecimals(monthlyBudget - totalSpent);
+        double remaining = roundTwoDecimals(ws.monthlyBudget - totalSpent);
 
         // Collect all distinct YYYY-MM values for the month filter dropdown (newest first)
         TreeSet<String> months = new TreeSet<>(Comparator.reverseOrder());
-        for (Expense e : expenses) {
+        for (Expense e : ws.expenses) {
             if (e.getDate().length() >= 7) {
                 months.add(e.getDate().substring(0, 7));
             }
@@ -219,14 +269,24 @@ public class ExpenseService {
 
         return "{"
                 + "\"totalSpent\":" + SimpleJson.formatNumber(totalSpent) + ","
-                + "\"budget\":" + SimpleJson.formatNumber(monthlyBudget) + ","
+                + "\"budget\":" + SimpleJson.formatNumber(ws.monthlyBudget) + ","
                 + "\"remaining\":" + SimpleJson.formatNumber(remaining) + ","
                 + "\"count\":" + scoped.size() + ","
+                + "\"totalCount\":" + ws.expenses.size() + ","
                 + "\"topCategory\":\"" + SimpleJson.escape(topCategory) + "\","
                 + "\"topCategoryAmount\":" + SimpleJson.formatNumber(topCategoryAmount) + ","
                 + "\"categories\":" + catJson + ","
                 + "\"months\":" + monthsJson
                 + "}";
+    }
+
+    private Expense findInList(List<Expense> list, int id) {
+        for (Expense e : list) {
+            if (e.getId() == id) {
+                return e;
+            }
+        }
+        return null;
     }
 
     private void validate(String title, double amount, String category, String date) {

@@ -7,15 +7,32 @@ const CURRENCIES = {
   EUR: { symbol: "€", locale: "de-DE" },
 };
 
+function getOrCreateWorkspaceId() {
+  const key = "spendlite_workspace_id";
+  let id = localStorage.getItem(key);
+  if (!id || !/^[a-zA-Z0-9_-]{6,64}$/.test(id)) {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      id = "ws-" + window.crypto.randomUUID();
+    } else {
+      id = "ws-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+    }
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
 const state = {
+  workspaceId: getOrCreateWorkspaceId(),
   category: "All",
   search: "",
   month: "all",
   sort: "newest",
   currency: localStorage.getItem("spendlite_currency") || "INR",
   expenses: [],
+  totalCount: 0,
   currentBudget: 0,
   deleteTargetId: null,
+  pendingAction: null,
 };
 
 let searchTimer = null;
@@ -25,8 +42,11 @@ let toastTimer = null;
 const el = {
   monthFilter: document.getElementById("monthFilter"),
   currencySelect: document.getElementById("currencySelect"),
+  loadDummyBtn: document.getElementById("loadDummyBtn"),
+  exportCsvLink: document.getElementById("exportCsvLink"),
   openAddModalBtn: document.getElementById("openAddModalBtn"),
   editBudgetBtn: document.getElementById("editBudgetBtn"),
+  clearAllBtn: document.getElementById("clearAllBtn"),
 
   statTotalSpent: document.getElementById("statTotalSpent"),
   statCount: document.getElementById("statCount"),
@@ -46,6 +66,8 @@ const el = {
   categoryChips: document.getElementById("categoryChips"),
   expenseTableBody: document.getElementById("expenseTableBody"),
   emptyState: document.getElementById("emptyState"),
+  emptyTitle: document.getElementById("emptyTitle"),
+  emptySubtitle: document.getElementById("emptySubtitle"),
   breakdownList: document.getElementById("breakdownList"),
   breakdownEmpty: document.getElementById("breakdownEmpty"),
 
@@ -74,6 +96,13 @@ const el = {
   closeDeleteModal: document.getElementById("closeDeleteModal"),
   cancelDeleteBtn: document.getElementById("cancelDeleteBtn"),
   confirmDeleteBtn: document.getElementById("confirmDeleteBtn"),
+
+  actionModal: document.getElementById("actionModal"),
+  actionModalTitle: document.getElementById("actionModalTitle"),
+  actionConfirmText: document.getElementById("actionConfirmText"),
+  closeActionModal: document.getElementById("closeActionModal"),
+  cancelActionBtn: document.getElementById("cancelActionBtn"),
+  confirmActionBtn: document.getElementById("confirmActionBtn"),
 
   toast: document.getElementById("toast"),
 };
@@ -127,7 +156,11 @@ function showToast(message, isError = false) {
 }
 
 async function apiFetch(url, options = {}) {
-  const res = await fetch(url, options);
+  const headers = {
+    ...(options.headers || {}),
+    "X-Workspace-Id": state.workspaceId,
+  };
+  const res = await fetch(url, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
@@ -153,6 +186,8 @@ async function refreshAll() {
 
     state.expenses = expenses;
     state.currentBudget = summary.budget;
+    state.totalCount = summary.totalCount != null ? summary.totalCount : expenses.length;
+    el.clearAllBtn.classList.toggle("hidden", state.totalCount === 0);
 
     renderMonths(summary.months);
     renderSummary(summary);
@@ -235,6 +270,13 @@ function renderExpenses() {
   const sorted = getSortedExpenses();
   if (sorted.length === 0) {
     el.expenseTableBody.innerHTML = "";
+    if (state.totalCount === 0) {
+      el.emptyTitle.textContent = "Your workspace is blank";
+      el.emptySubtitle.innerHTML = 'Click <strong>Add Expense</strong> to start tracking, or try <strong>Load Dummy Data</strong> above to preview with sample entries.';
+    } else {
+      el.emptyTitle.textContent = "No matching expenses";
+      el.emptySubtitle.textContent = "Try clearing your search or category filter.";
+    }
     el.emptyState.classList.remove("hidden");
     return;
   }
@@ -348,13 +390,62 @@ function closeBudgetModal() {
 
 function openDeleteModal(expense) {
   state.deleteTargetId = expense.id;
-  el.deleteConfirmText.textContent = `Delete "${expense.title}" (${formatMoney(expense.amount)})? This will remove it from data/expenses.csv.`;
+  el.deleteConfirmText.textContent = `Delete "${expense.title}" (${formatMoney(expense.amount)})? This will remove it from your workspace.`;
   el.deleteModal.classList.remove("hidden");
 }
 
 function closeDeleteModal() {
   state.deleteTargetId = null;
   el.deleteModal.classList.add("hidden");
+}
+
+function openActionModal({ title, message, confirmLabel, isDanger, onConfirm }) {
+  el.actionModalTitle.textContent = title;
+  el.actionConfirmText.textContent = message;
+  el.confirmActionBtn.textContent = confirmLabel;
+  el.confirmActionBtn.classList.toggle("btn-danger", Boolean(isDanger));
+  el.confirmActionBtn.classList.toggle("btn-primary", !isDanger);
+  state.pendingAction = onConfirm;
+  el.actionModal.classList.remove("hidden");
+}
+
+function closeActionModal() {
+  state.pendingAction = null;
+  el.actionModal.classList.add("hidden");
+}
+
+async function triggerLoadDummyData() {
+  try {
+    await apiFetch("/api/expenses/demo", { method: "POST" });
+    state.category = "All";
+    state.search = "";
+    state.month = "all";
+    el.searchInput.value = "";
+    for (const chip of el.categoryChips.querySelectorAll(".chip")) {
+      chip.classList.toggle("active", chip.dataset.category === "All");
+    }
+    showToast("Dummy sample data loaded");
+    await refreshAll();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function triggerClearAll() {
+  try {
+    await apiFetch("/api/expenses", { method: "DELETE" });
+    state.category = "All";
+    state.search = "";
+    state.month = "all";
+    el.searchInput.value = "";
+    for (const chip of el.categoryChips.querySelectorAll(".chip")) {
+      chip.classList.toggle("active", chip.dataset.category === "All");
+    }
+    showToast("Workspace cleared to blank");
+    await refreshAll();
+  } catch (err) {
+    showToast(err.message, true);
+  }
 }
 
 // --- Event Listeners ---
@@ -368,6 +459,41 @@ el.cancelBudgetModal.addEventListener("click", closeBudgetModal);
 
 el.closeDeleteModal.addEventListener("click", closeDeleteModal);
 el.cancelDeleteBtn.addEventListener("click", closeDeleteModal);
+
+el.closeActionModal.addEventListener("click", closeActionModal);
+el.cancelActionBtn.addEventListener("click", closeActionModal);
+el.confirmActionBtn.addEventListener("click", async () => {
+  const fn = state.pendingAction;
+  closeActionModal();
+  if (fn) await fn();
+});
+
+el.loadDummyBtn.addEventListener("click", () => {
+  if (state.totalCount === 0) {
+    triggerLoadDummyData();
+  } else {
+    openActionModal({
+      title: "Load Dummy Data?",
+      message: "This will replace your current expenses with 8 sample entries (only in your own workspace).",
+      confirmLabel: "Load Dummy Data",
+      isDanger: false,
+      onConfirm: triggerLoadDummyData,
+    });
+  }
+});
+
+el.clearAllBtn.addEventListener("click", () => {
+  openActionModal({
+    title: "Clear All Expenses?",
+    message: "This will delete all entries in your workspace and give you a blank page again.",
+    confirmLabel: "Clear All",
+    isDanger: true,
+    onConfirm: triggerClearAll,
+  });
+});
+
+// Keep Export CSV link scoped to this visitor's private workspace
+el.exportCsvLink.href = `/api/expenses/export?workspace=${encodeURIComponent(state.workspaceId)}`;
 
 el.monthFilter.addEventListener("change", (e) => {
   state.month = e.target.value;
@@ -493,7 +619,7 @@ el.confirmDeleteBtn.addEventListener("click", async () => {
 });
 
 // Close modals on Escape key or clicking backdrop
-[el.expenseModal, el.budgetModal, el.deleteModal].forEach((backdrop) => {
+[el.expenseModal, el.budgetModal, el.deleteModal, el.actionModal].forEach((backdrop) => {
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) backdrop.classList.add("hidden");
   });
@@ -504,6 +630,7 @@ document.addEventListener("keydown", (e) => {
     closeExpenseModal();
     closeBudgetModal();
     closeDeleteModal();
+    closeActionModal();
   }
 });
 

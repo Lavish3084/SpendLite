@@ -37,7 +37,21 @@
           <option value="EUR">€ EUR</option>
         </select>
 
-        <a href="/api/expenses/export" class="btn btn-secondary" download="expenses.csv" title="Download all expenses as CSV">
+        <button id="loadDummyBtn" class="btn btn-secondary" type="button" title="Populate your page with sample expenses">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v4"></path>
+            <path d="M12 18v4"></path>
+            <path d="m4.93 4.93 2.83 2.83"></path>
+            <path d="m16.24 16.24 2.83 2.83"></path>
+            <path d="M2 12h4"></path>
+            <path d="M18 12h4"></path>
+            <path d="m4.93 19.07 2.83-2.83"></path>
+            <path d="m16.24 7.76 2.83-2.83"></path>
+          </svg>
+          <span>Load Dummy Data</span>
+        </button>
+
+        <a id="exportCsvLink" href="/api/expenses/export" class="btn btn-secondary" download="expenses.csv" title="Download all expenses as CSV">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="7 10 12 15 17 10"></polyline>
@@ -105,7 +119,10 @@
       <!-- Left: Expense List -->
       <section class="card expenses-card">
         <div class="card-header">
-          <h2 class="card-title">Expenses</h2>
+          <div class="title-with-action">
+            <h2 class="card-title">Expenses</h2>
+            <button id="clearAllBtn" class="link-btn link-btn-danger hidden" type="button">Clear All</button>
+          </div>
           <div class="toolbar">
             <div class="search-box">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -156,8 +173,8 @@
         </div>
 
         <div id="emptyState" class="empty-state hidden">
-          <p class="empty-title">No matching expenses</p>
-          <p class="empty-subtitle">Try clearing your filters or add a new expense to get started.</p>
+          <p class="empty-title" id="emptyTitle">Your workspace is blank</p>
+          <p class="empty-subtitle" id="emptySubtitle">Click <strong>Add Expense</strong> to start tracking, or try <strong>Load Dummy Data</strong> above to preview with sample entries.</p>
         </div>
       </section>
 
@@ -176,10 +193,9 @@
         </section>
 
         <section class="card info-card">
-          <h3 class="info-title">How this app works</h3>
+          <h3 class="info-title">Private blank workspace</h3>
           <p class="info-text">
-            Every action calls a pure <strong>Java 17 REST API</strong> running on your computer. Data is saved straight to
-            <code>data/expenses.csv</code>, so your entries stay safe even after restarting the server.
+            Each visitor automatically gets their own isolated workspace powered by a pure <strong>Java 17 REST API</strong>. Your data saves privately to your workspace CSV file — others cannot see or edit your entries.
           </p>
           <div class="tech-tags">
             <span class="tech-tag">Java 17</span>
@@ -279,6 +295,21 @@
       <div class="modal-footer">
         <button id="cancelDeleteBtn" class="btn btn-secondary" type="button">Cancel</button>
         <button id="confirmDeleteBtn" class="btn btn-danger" type="button">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Action Confirmation Modal (Load Dummy / Clear All) -->
+  <div id="actionModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="actionModalTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2 id="actionModalTitle">Confirm action</h2>
+        <button id="closeActionModal" class="icon-btn" type="button" aria-label="Close modal">&times;</button>
+      </div>
+      <p class="confirm-text" id="actionConfirmText"></p>
+      <div class="modal-footer">
+        <button id="cancelActionBtn" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="confirmActionBtn" class="btn btn-primary" type="button">Confirm</button>
       </div>
     </div>
   </div>

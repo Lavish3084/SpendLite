@@ -161,6 +161,16 @@ body {
   text-decoration: underline;
 }
 
+.link-btn-danger {
+  color: var(--danger);
+}
+
+.title-with-action {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
 .icon-btn {
   background: none;
   border: none;

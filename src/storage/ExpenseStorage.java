@@ -12,42 +12,74 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Handles saving and loading expenses and budget using plain text files (CSV & TXT).
+ * Handles saving and loading expenses and budget per workspace using CSV & TXT files.
  *
- * Interview note: Using CSV instead of a database keeps the app easy to run
- * anywhere and human-readable (you can open data/expenses.csv in Excel).
+ * Each visitor gets their own isolated folder:
+ *   data/workspaces/<workspaceId>/expenses.csv
+ *   data/workspaces/<workspaceId>/budget.txt
+ *
+ * Interview note: Using CSV keeps the app easy to run anywhere and human-readable,
+ * and sanitizing workspaceId prevents path-traversal attacks.
  */
 public class ExpenseStorage {
     private static final String CSV_HEADER = "id,title,amount,category,date,note";
-    private static final double DEFAULT_BUDGET = 15000.00;
+    public static final double DEFAULT_BUDGET = 15000.00;
 
-    private final Path dataDir;
-    private final Path expensesFile;
-    private final Path budgetFile;
+    private final Path workspacesDir;
 
     public ExpenseStorage(String dataFolderPath) {
-        this.dataDir = Paths.get(dataFolderPath);
-        this.expensesFile = dataDir.resolve("expenses.csv");
-        this.budgetFile = dataDir.resolve("budget.txt");
-        ensureDataFolderExists();
+        this.workspacesDir = Paths.get(dataFolderPath).resolve("workspaces").toAbsolutePath().normalize();
+        ensureDirectoryExists(workspacesDir);
     }
 
-    private void ensureDataFolderExists() {
+    /** Keeps only letters, digits, '-' and '_' (max 64 chars) so IDs are safe folder names. */
+    public static String sanitizeWorkspaceId(String rawId) {
+        if (rawId == null) {
+            return "default";
+        }
+        String cleaned = rawId.trim().replaceAll("[^a-zA-Z0-9_-]", "");
+        if (cleaned.isEmpty()) {
+            return "default";
+        }
+        return cleaned.length() > 64 ? cleaned.substring(0, 64) : cleaned;
+    }
+
+    private Path getWorkspaceDir(String workspaceId) {
+        String safeId = sanitizeWorkspaceId(workspaceId);
+        Path dir = workspacesDir.resolve(safeId).normalize();
+        if (!dir.startsWith(workspacesDir)) {
+            throw new IllegalArgumentException("Invalid workspace ID");
+        }
+        ensureDirectoryExists(dir);
+        return dir;
+    }
+
+    private Path getExpensesFile(String workspaceId) {
+        return getWorkspaceDir(workspaceId).resolve("expenses.csv");
+    }
+
+    private Path getBudgetFile(String workspaceId) {
+        return getWorkspaceDir(workspaceId).resolve("budget.txt");
+    }
+
+    private void ensureDirectoryExists(Path dir) {
         try {
-            if (!Files.exists(dataDir)) {
-                Files.createDirectories(dataDir);
+            if (!Files.exists(dir)) {
+                Files.createDirectories(dir);
             }
         } catch (IOException e) {
-            throw new RuntimeException("Could not create data directory: " + dataDir, e);
+            throw new RuntimeException("Could not create data directory: " + dir, e);
         }
     }
 
-    /** Loads expenses from CSV. On first launch, creates sample data so the UI looks useful right away. */
-    public List<Expense> loadExpenses() {
+    /**
+     * Loads expenses for a workspace.
+     * New workspaces always start BLANK so every visitor gets a fresh page.
+     */
+    public List<Expense> loadExpenses(String workspaceId) {
+        Path expensesFile = getExpensesFile(workspaceId);
         if (!Files.exists(expensesFile)) {
-            List<Expense> samples = createSampleExpenses();
-            saveExpenses(samples);
-            return samples;
+            return new ArrayList<>();
         }
 
         List<Expense> result = new ArrayList<>();
@@ -72,13 +104,14 @@ public class ExpenseStorage {
                 result.add(new Expense(id, title, amount, category, date, note));
             }
         } catch (IOException | NumberFormatException e) {
-            System.err.println("Warning: Failed to read expenses file: " + e.getMessage());
+            System.err.println("Warning: Failed to read expenses file for " + workspaceId + ": " + e.getMessage());
         }
         return result;
     }
 
-    /** Writes all expenses back to data/expenses.csv. */
-    public void saveExpenses(List<Expense> expenses) {
+    /** Writes all expenses for a workspace back to its CSV file. */
+    public void saveExpenses(String workspaceId, List<Expense> expenses) {
+        Path expensesFile = getExpensesFile(workspaceId);
         StringBuilder sb = new StringBuilder();
         sb.append(CSV_HEADER).append(System.lineSeparator());
         for (Expense e : expenses) {
@@ -97,7 +130,7 @@ public class ExpenseStorage {
         }
     }
 
-    /** Returns the raw CSV text for download/export. */
+    /** Returns raw CSV text for download/export. */
     public String getCsvContent(List<Expense> expenses) {
         StringBuilder sb = new StringBuilder();
         sb.append(CSV_HEADER).append("\n");
@@ -113,10 +146,10 @@ public class ExpenseStorage {
         return sb.toString();
     }
 
-    /** Loads the monthly budget from data/budget.txt (or creates a default). */
-    public double loadBudget() {
+    /** Loads the monthly budget for a workspace (defaults to 15000.00). */
+    public double loadBudget(String workspaceId) {
+        Path budgetFile = getBudgetFile(workspaceId);
         if (!Files.exists(budgetFile)) {
-            saveBudget(DEFAULT_BUDGET);
             return DEFAULT_BUDGET;
         }
         try {
@@ -128,8 +161,9 @@ public class ExpenseStorage {
         }
     }
 
-    /** Saves the monthly budget to data/budget.txt. */
-    public void saveBudget(double budget) {
+    /** Saves the monthly budget for a workspace. */
+    public void saveBudget(String workspaceId, double budget) {
+        Path budgetFile = getBudgetFile(workspaceId);
         try {
             Files.writeString(budgetFile,
                     String.format(java.util.Locale.US, "%.2f", budget),
@@ -137,6 +171,37 @@ public class ExpenseStorage {
         } catch (IOException e) {
             throw new RuntimeException("Could not save budget file", e);
         }
+    }
+
+    /** Generates 8 realistic dummy expenses anchored to the current month (used by "Load Dummy Data"). */
+    public List<Expense> createSampleExpenses() {
+        LocalDate today = LocalDate.now();
+        String monthPrefix = today.toString().substring(0, 7); // YYYY-MM
+        int maxDay = Math.max(1, today.getDayOfMonth());
+
+        List<Expense> samples = new ArrayList<>();
+        samples.add(new Expense(1, "Monthly Wi-Fi Bill", 799.00, "Bills",
+                dateInMonth(monthPrefix, 1, maxDay), "Fiber broadband plan"));
+        samples.add(new Expense(2, "Grocery Run", 1450.00, "Food",
+                dateInMonth(monthPrefix, 3, maxDay), "Vegetables, milk, rice & snacks"));
+        samples.add(new Expense(3, "Metro Card Recharge", 500.00, "Transport",
+                dateInMonth(monthPrefix, 5, maxDay), "Daily college commute"));
+        samples.add(new Expense(4, "Java DSA Course Book", 649.00, "Education",
+                dateInMonth(monthPrefix, 7, maxDay), "Interview prep paperback"));
+        samples.add(new Expense(5, "Lunch with Friends", 480.00, "Food",
+                dateInMonth(monthPrefix, 9, maxDay), "Canteen and cold coffee"));
+        samples.add(new Expense(6, "Movie Tickets", 380.00, "Entertainment",
+                dateInMonth(monthPrefix, 12, maxDay), "Weekend evening show"));
+        samples.add(new Expense(7, "Gym Membership", 1200.00, "Health",
+                dateInMonth(monthPrefix, 14, maxDay), "Monthly student pass"));
+        samples.add(new Expense(8, "USB-C Cable & Mouse Pad", 890.00, "Shopping",
+                dateInMonth(monthPrefix, 16, maxDay), "Desk setup upgrade"));
+        return samples;
+    }
+
+    private String dateInMonth(String monthPrefix, int preferredDay, int maxDay) {
+        int day = Math.min(preferredDay, maxDay);
+        return String.format("%s-%02d", monthPrefix, day);
     }
 
     /** Escapes quotes and commas for valid CSV output. */
@@ -184,36 +249,5 @@ public class ExpenseStorage {
         }
         fields.add(current.toString());
         return fields;
-    }
-
-    /** Generates a realistic starter set of expenses anchored to the current month. */
-    private List<Expense> createSampleExpenses() {
-        LocalDate today = LocalDate.now();
-        String monthPrefix = today.toString().substring(0, 7); // YYYY-MM
-        int maxDay = Math.max(1, today.getDayOfMonth());
-
-        List<Expense> samples = new ArrayList<>();
-        samples.add(new Expense(1, "Monthly Wi-Fi Bill", 799.00, "Bills",
-                dateInMonth(monthPrefix, 1, maxDay), "Fiber broadband plan"));
-        samples.add(new Expense(2, "Grocery Run", 1450.00, "Food",
-                dateInMonth(monthPrefix, 3, maxDay), "Vegetables, milk, rice & snacks"));
-        samples.add(new Expense(3, "Metro Card Recharge", 500.00, "Transport",
-                dateInMonth(monthPrefix, 5, maxDay), "Daily college commute"));
-        samples.add(new Expense(4, "Java DSA Course Book", 649.00, "Education",
-                dateInMonth(monthPrefix, 7, maxDay), "Interview prep paperback"));
-        samples.add(new Expense(5, "Lunch with Friends", 480.00, "Food",
-                dateInMonth(monthPrefix, 9, maxDay), "Canteen and cold coffee"));
-        samples.add(new Expense(6, "Movie Tickets", 380.00, "Entertainment",
-                dateInMonth(monthPrefix, 12, maxDay), "Weekend evening show"));
-        samples.add(new Expense(7, "Gym Membership", 1200.00, "Health",
-                dateInMonth(monthPrefix, 14, maxDay), "Monthly student pass"));
-        samples.add(new Expense(8, "USB-C Cable & Mouse Pad", 890.00, "Shopping",
-                dateInMonth(monthPrefix, 16, maxDay), "Desk setup upgrade"));
-        return samples;
-    }
-
-    private String dateInMonth(String monthPrefix, int preferredDay, int maxDay) {
-        int day = Math.min(preferredDay, maxDay);
-        return String.format("%s-%02d", monthPrefix, day);
     }
 }
